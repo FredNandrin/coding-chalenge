@@ -1,0 +1,59 @@
+stages:
+  - lint
+  - test
+
+variables:
+  COMPOSER_CACHE_DIR: "$CI_PROJECT_DIR/.cache/composer"
+  NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.cache/npm"
+
+.php_cache: &php_cache
+  cache:
+    key: "$CI_COMMIT_REF_SLUG-php"
+    paths:
+      - .cache/composer
+      - vendor/
+
+.node_cache: &node_cache
+  cache:
+    key: "$CI_COMMIT_REF_SLUG-node"
+    paths:
+      - .cache/npm
+      - node_modules/
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^(develop|main|master|workos)$/'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+lint:
+  stage: lint
+  image: php:8.4
+  <<: *php_cache
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq git unzip nodejs npm
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+    - composer install -q --no-ansi --no-interaction --no-scripts --no-progress --prefer-dist
+    - npm install
+  script:
+    - composer lint
+    - npm run format
+    - npm run lint
+
+tests:
+  stage: test
+  image: php:${PHP_VERSION}
+  <<: *php_cache
+  parallel:
+    matrix:
+      - PHP_VERSION: ["8.3", "8.4", "8.5"]
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq git unzip nodejs npm
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
+    - pecl install xdebug && docker-php-ext-enable xdebug
+    - composer install --no-interaction --prefer-dist --optimize-autoloader
+    - npm i
+    - cp .env.example .env
+    - php artisan key:generate
+    - npm run build
+  script:
+    - ./vendor/bin/pest
